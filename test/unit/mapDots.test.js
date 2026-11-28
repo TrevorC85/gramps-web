@@ -5,6 +5,8 @@ import {
   MAX_RADIUS,
   HIGHLIGHT_EXTRA,
   DETAILS_CHUNK,
+  COORD_DECIMALS,
+  COORD_MERGE_METERS,
   dotRadius,
   dotLabel,
   eventsByPlaceMatching,
@@ -14,6 +16,12 @@ import {
   regularEntries,
   eventProfileUrls,
   groupByGeneration,
+  popupSections,
+  coordKey,
+  metersBetween,
+  groupByCoordinates,
+  mergedPlaceName,
+  mergePlaceGroup,
 } from '../../src/mapDots.js'
 import {GrampsjsViewMap} from '../../src/views/GrampsjsViewMap.js'
 import '../../src/components/GrampsjsMapPlacesLayer.js'
@@ -263,6 +271,146 @@ describe('ancestor popup groups', () => {
       ['G7', '#7', ['x', 'y']],
     ])
   })
+
+  it('adds place-name subheadings when a generation mixes places', () => {
+    const groups = groupByGeneration(
+      [
+        {generation: 7, t: 'a', placeName: 'Acadie, Canada'},
+        {
+          generation: 7,
+          t: 'b',
+          placeName: 'Port-Royal, Acadie, Nova Scotia, Canada',
+        },
+        {generation: 0, t: 'c', placeName: 'Acadie, Canada'},
+      ],
+      {
+        labelFor: g => `G${g}`,
+        colorFor: g => `#${g}`,
+        lineFor: e => e.t,
+        maxGeneration: 7,
+      }
+    )
+    expect(groups[0].sections).to.equal(undefined)
+    expect(groups[0].lines).to.deep.equal(['c'])
+    expect(groups[1].sections).to.deep.equal([
+      {name: 'Acadie, Canada', lines: ['a']},
+      {name: 'Port-Royal, Acadie, Nova Scotia, Canada', lines: ['b']},
+    ])
+  })
+})
+
+describe('merging places that share coordinates', () => {
+  it('rounds to 4 decimal degrees and measures distance', () => {
+    expect(COORD_DECIMALS).to.equal(4)
+    expect(COORD_MERGE_METERS).to.equal(20)
+    expect(coordKey(44.741977, -65.516097)).to.equal('44.7420,-65.5161')
+    expect(coordKey(44.7425, -65.5186)).to.equal('44.7425,-65.5186')
+    expect(coordKey('not', 1)).to.equal(null)
+    // Annapolis Royal vs Saint-Jean-Baptiste (~8 m)
+    expect(metersBetween(44.741977, -65.516097, 44.742, -65.516)).to.be.closeTo(
+      8.1,
+      0.3
+    )
+    // Acadie cluster vs Annapolis Royal (~206 m) stays separate
+    expect(metersBetween(44.741977, -65.516097, 44.7425, -65.5186)).to.be.above(
+      COORD_MERGE_METERS
+    )
+    expect(
+      metersBetween(44.741977, -65.516097, 44.7425, -65.5186)
+    ).to.be.closeTo(206, 2)
+  })
+
+  it('merges exact and near coordinates, not ones ~200 m apart', () => {
+    const items = [
+      {
+        handle: 'A',
+        name: 'Acadie, Canada',
+        lat: 44.7425,
+        long: -65.5186,
+        count: 4,
+      },
+      {
+        handle: 'B',
+        name: 'Acadie, Nova Scotia, Canada',
+        lat: 44.7425,
+        long: -65.5186,
+        count: 11,
+      },
+      {
+        handle: 'C',
+        name: 'Port-Royal, Acadie, Nova Scotia, Canada',
+        lat: 44.7425,
+        long: -65.5186,
+        count: 87,
+      },
+      {
+        handle: 'D',
+        name: 'Annapolis Royal, Nova Scotia, Canada',
+        lat: 44.741977,
+        long: -65.516097,
+        count: 1,
+      },
+      {
+        handle: 'E',
+        name: 'Saint-Jean-Baptiste, Port-Royal, Nova Scotia, Canada',
+        lat: 44.742,
+        long: -65.516,
+        count: 2,
+      },
+      {
+        handle: 'F',
+        name: 'Port-Royal, Nova Scotia, Canada',
+        lat: 44.733333,
+        long: -65.533333,
+        count: 7,
+      },
+    ]
+    const groups = groupByCoordinates(items)
+    const ids = groups.map(g => g.map(p => p.handle).sort())
+    expect(ids).to.deep.equal([['A', 'B', 'C'], ['D', 'E'], ['F']])
+    const merged = groups.map(g => mergePlaceGroup(g))
+    expect(merged[0].handle).to.equal('C') // most events
+    expect(merged[0].handles).to.deep.equal(['A', 'B', 'C'])
+    expect(merged[0].name).to.equal(
+      'Port-Royal, Acadie, Nova Scotia, Canada · Acadie, Nova Scotia, Canada · Acadie, Canada'
+    )
+    expect(merged[0].lat).to.equal(44.7425)
+    expect(merged[0].long).to.equal(-65.5186)
+    expect(merged[1].handles).to.have.members(['D', 'E'])
+    expect(merged[2].handle).to.equal('F')
+  })
+
+  it('caps a long combined title and keeps unique names in order', () => {
+    expect(mergedPlaceName(['Acadie', 'Acadie', '', 'Port-Royal'])).to.equal(
+      'Acadie · Port-Royal'
+    )
+    expect(mergedPlaceName(['A', 'B', 'C', 'D'])).to.equal('A · B · C · +1')
+    expect(mergedPlaceName([])).to.equal('')
+  })
+
+  it('popup sections only when more than one place name is present', () => {
+    const lineFor = e => e.t
+    expect(
+      popupSections([{t: 'a', placeName: 'Acadie'}], lineFor)
+    ).to.deep.equal({
+      lines: ['a'],
+    })
+    expect(
+      popupSections(
+        [
+          {t: 'a', placeName: 'Acadie, Canada'},
+          {t: 'b', placeName: 'Port-Royal'},
+        ],
+        lineFor
+      )
+    ).to.deep.equal({
+      lines: ['a', 'b'],
+      sections: [
+        {name: 'Acadie, Canada', lines: ['a']},
+        {name: 'Port-Royal', lines: ['b']},
+      ],
+    })
+  })
 })
 
 describe('places layer: sized dots with counts', () => {
@@ -441,6 +589,77 @@ describe('places layer: sized dots with counts', () => {
     expect(loading.textContent).to.contain('1 event')
     expect(loading.textContent).to.contain('Loading...')
   })
+
+  it('popup: place-name subheadings and a Show place button per merged place', () => {
+    const layer = document.createElement('grampsjs-map-places-layer')
+    layer.translate = (s, n) => s.replace('%s', n)
+    const fired = []
+    layer.addEventListener('map:marker-clicked', e => fired.push(e.detail))
+    const el = layer._popupContent(
+      {
+        handle: 'C',
+        handles: ['A', 'C'],
+        name: 'Port-Royal, Acadie, Nova Scotia, Canada · Acadie, Canada',
+        count: 5,
+        placeLinks: [
+          {handle: 'A', name: 'Acadie, Canada'},
+          {handle: 'C', name: 'Port-Royal, Acadie, Nova Scotia, Canada'},
+        ],
+      },
+      {
+        groups: [
+          {
+            label: 'Generation 7 and beyond',
+            color: '#6d4c41',
+            lines: ['A · Birth · 1751', 'B · Birth · 1715'],
+            sections: [
+              {name: 'Acadie, Canada', lines: ['A · Birth · 1751']},
+              {
+                name: 'Port-Royal, Acadie, Nova Scotia, Canada',
+                lines: ['B · Birth · 1715'],
+              },
+            ],
+          },
+        ],
+      }
+    )
+    expect(
+      [...el.querySelectorAll('.place-name')].map(n => n.textContent)
+    ).to.deep.equal([
+      'Acadie, Canada',
+      'Port-Royal, Acadie, Nova Scotia, Canada',
+    ])
+    expect(
+      [...el.querySelectorAll('.line')].map(n => n.textContent)
+    ).to.deep.equal(['A · Birth · 1751', 'B · Birth · 1715'])
+    const buttons = [...el.querySelectorAll('button.place-link')]
+    expect(buttons.map(b => b.textContent)).to.deep.equal([
+      'Show place: Acadie, Canada',
+      'Show place: Port-Royal, Acadie, Nova Scotia, Canada',
+    ])
+    buttons[0].click()
+    buttons[1].click()
+    expect(fired).to.deep.equal([{handle: 'A'}, {handle: 'C'}])
+  })
+
+  it('highlights a merged dot when any of its handles is selected', () => {
+    const layer = document.createElement('grampsjs-map-places-layer')
+    layer.places = [
+      {
+        handle: 'C',
+        handles: ['A', 'B', 'C'],
+        name: 'Merged',
+        lat: 1,
+        long: 2,
+        count: 5,
+      },
+    ]
+    layer.highlightedHandles = ['A']
+    const f = layer._buildGeoJSON().features
+    expect(f[0].properties.highlighted).to.equal(true)
+    expect(layer._placeByHandle('A').handle).to.equal('C')
+    expect(layer._placeByHandle('C').handle).to.equal('C')
+  })
 })
 
 // A map view that is never attached to the document; map and search box are stubs.
@@ -594,5 +813,50 @@ describe('map view: counts on the regular map', () => {
     })
     await flushPromises()
     expect(failed).to.equal(true)
+  })
+
+  it('merges regular-map places that share coordinates into one dot', async () => {
+    const view = makeView()
+    view._dataPlaces = [
+      ...PLACES,
+      {handle: 'P4', profile: {name: 'Deutschland', lat: 51, long: 9}},
+    ]
+    view._filteredPlaces = view._dataPlaces
+    await view._fetchEvents()
+    // give P4 two of P1's matching events by using the same coords only;
+    // counts come from eventsByPlace, so attach events to P4 via _eventsByPlace
+    view._eventsByPlace = new Map([
+      ...(view._eventsByPlace ?? new Map()),
+      [
+        'P4',
+        [
+          {
+            handle: 'E5',
+            gramps_id: 'E0005',
+            place: 'P4',
+            type: 'Birth',
+            date: date(1840),
+          },
+        ],
+      ],
+    ])
+    view._applyPlaceFilter()
+    const places = view._placesForMap
+    const germany = places.filter(
+      p => parseFloat(p.lat) === 51 && parseFloat(p.long) === 9
+    )
+    expect(germany).to.have.length(1)
+    expect(germany[0].count).to.equal(4) // 3 at P1 + 1 at P4
+    expect(germany[0].handles).to.have.members(['P1', 'P4'])
+    expect(germany[0].placeLinks.map(l => l.handle)).to.have.members([
+      'P1',
+      'P4',
+    ])
+    expect(places.find(p => p.handle === 'P2').count).to.equal(1)
+    const groups = await germany[0].loadDetails()
+    expect(groups[0].sections.map(s => s.name)).to.have.members([
+      'Germany',
+      'Deutschland',
+    ])
   })
 })

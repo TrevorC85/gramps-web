@@ -254,6 +254,12 @@ class GrampsjsMap extends GrampsjsAppStateMixin(LitElement) {
           border-radius: 50%;
           flex: none;
         }
+        .grampsjs-place-details-popup .place-name {
+          font-size: 12px;
+          font-weight: 500;
+          opacity: 0.8;
+          margin: 6px 0 2px;
+        }
         .grampsjs-place-details-popup .place-link {
           display: block;
           margin: 8px 0 0 auto;

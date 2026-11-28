@@ -189,6 +189,44 @@ describe('mapAncestors helpers', () => {
     expect(ancestorPins(null)).to.deep.equal([])
   })
 
+  it('merges pins that share coordinates into one, and keeps distant ones', () => {
+    const data = {
+      ...DATA,
+      places: [
+        ...DATA.places,
+        {
+          handle: 'P5',
+          name: 'Acadie',
+          title: 'Acadie, Canada',
+          lat: 48.1,
+          long: 11.5,
+        },
+      ],
+      events: [
+        ...DATA.events,
+        {
+          handle: 'E9',
+          type: 'Birth',
+          type_label: 'Birth',
+          year: 1751,
+          place: 'P5',
+          people: ['I5'],
+          generation: 7,
+        },
+      ],
+    }
+    const pins = ancestorPins(data)
+    expect(pins.map(p => p.handle)).to.have.members(['P1', 'P2'])
+    const alpha = pins.find(p => p.handle === 'P1')
+    expect(alpha.handles).to.have.members(['P1', 'P5'])
+    expect(alpha.name).to.equal('Alpha, Region · Acadie, Canada')
+    expect(alpha.entries).to.have.length(3)
+    expect(alpha.entries.map(e => e.placeName)).to.include('Acadie, Canada')
+    expect(alpha.lat).to.equal(48.1)
+    const beta = pins.find(p => p.handle === 'P2')
+    expect(beta.handles).to.deep.equal(['P2'])
+  })
+
   it('writes popup lines without missing parts', () => {
     expect(
       pinEntryText({names: ['Mia'], typeLabel: 'Birth', year: null})
