@@ -57,7 +57,10 @@ import {
 import {
   eventProfileUrls,
   eventsByPlaceMatching,
+  groupByCoordinates,
   groupByGeneration,
+  mergePlaceGroup,
+  popupSections,
   regularEntries,
 } from '../mapDots.js'
 
@@ -356,6 +359,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     if (this._ancestorMode && this._ancestorData) {
       return this._ancestorPins.map(pin => ({
         handle: pin.handle,
+        handles: pin.handles,
         name: pin.name,
         lat: pin.lat,
         long: pin.long,
@@ -372,11 +376,12 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
     const personSelection = this._personSelection
     if (personSelection) {
       const personHandles = new Set(personSelection.placeHandles)
-      return this._dataPlaces
+      const pins = this._dataPlaces
         .filter(
           place => personHandles.has(place.handle) && this._hasCoords(place)
         )
         .map(toMapPlace)
+      return this._mergePlacesByCoord(pins)
     }
 
     const filteredHandles = new Set(
@@ -388,15 +393,42 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
         !filteredHandles.has(place.handle)
     )
     const matching = this._matchingEventsByPlace ?? new Map()
-    return [...this._filteredPlaces, ...highlightedFilteredPlaces]
+    const pins = [...this._filteredPlaces, ...highlightedFilteredPlaces]
       .filter(p => this._hasCoords(p))
       .map(obj => {
-        const events = matching.get(obj.handle) ?? EMPTY_ARRAY
-        const place = {...toMapPlace(obj), count: events.length}
-        if (events.length)
-          place.loadDetails = () => this._loadPlaceDetails(events)
-        return place
+        const events = (matching.get(obj.handle) ?? EMPTY_ARRAY).map(event => ({
+          ...event,
+          placeName: obj.profile.name,
+        }))
+        return {...toMapPlace(obj), count: events.length, events}
       })
+    return this._mergePlacesByCoord(pins).map(place => {
+      if (place.events?.length) {
+        const events = place.events
+        place.loadDetails = () => this._loadPlaceDetails(events)
+      }
+      delete place.events
+      return place
+    })
+  }
+
+  // One map dot per physical location: places that share coordinates
+  // (or sit within a few metres) are merged; the popup keeps every
+  // place name on the events (and a Show place button per place).
+  _mergePlacesByCoord(pins) {
+    return groupByCoordinates(pins).map(group => {
+      const merged = mergePlaceGroup(group)
+      const events = group.flatMap(p => p.events ?? [])
+      const place = {
+        ...merged,
+        count: group.reduce((n, p) => n + (Number(p.count) || 0), 0),
+      }
+      if (events.length) place.events = events
+      if (group.length > 1) {
+        place.placeLinks = group.map(p => ({handle: p.handle, name: p.name}))
+      }
+      return place
+    })
   }
 
   renderContent() {
@@ -1137,7 +1169,7 @@ export class GrampsjsViewMap extends GrampsjsStaleDataMixin(GrampsjsView) {
       for (const event of data.data) profiles.set(event.handle, event.profile)
     }
     const entries = regularEntries(events, profiles, t => this._(t))
-    return [{lines: entries.map(pinEntryText)}]
+    return [{...popupSections(entries, pinEntryText)}]
   }
 
   firstUpdated() {

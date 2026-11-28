@@ -1,7 +1,8 @@
 /*
-Place dots on the map view (Collins family): one dot per place, sized by
-the number of events there that match the active filters, with the count
-drawn on dots of two or more events.
+Place dots on the map view (Collins family): one dot per physical
+location, sized by the number of events there that match the active
+filters, with the count drawn on dots of two or more events. Places that
+share coordinates (or sit within a few metres) are merged into one dot.
 */
 
 import {eventMatches, eventTypeKey} from './mapFilters.js'
@@ -126,6 +127,7 @@ export function regularEntries(events, profilesByHandle, typeLabel = t => t) {
         type: eventTypeKey(event.type),
         typeLabel: profile?.type || typeLabel(eventTypeKey(event.type)),
         year: eventYear(event.date),
+        placeName: event.placeName || '',
       }
     })
     .sort(
@@ -173,10 +175,201 @@ export function groupByGeneration(
         generation: g,
         label: labelFor(g),
         color: colorFor(g),
-        lines: [],
+        items: [],
       })
     }
-    groups.get(g).lines.push(lineFor(entry))
+    groups.get(g).items.push(entry)
   }
-  return [...groups.values()].sort((a, b) => a.generation - b.generation)
+  return [...groups.values()]
+    .sort((a, b) => a.generation - b.generation)
+    .map(({items, ...rest}) => ({...rest, ...popupSections(items, lineFor)}))
+}
+
+// Lines for a popup (or one generation of one), with place-name
+// subheadings when the events are at more than one named place.
+export function popupSections(entries, lineFor) {
+  const items = entries ?? []
+  const lines = items.map(lineFor)
+  const names = []
+  const seen = new Set()
+  for (const entry of items) {
+    const name = (entry?.placeName ?? '').trim()
+    if (name && !seen.has(name)) {
+      seen.add(name)
+      names.push(name)
+    }
+  }
+  if (names.length <= 1) return {lines}
+  const byPlace = new Map()
+  for (const entry of items) {
+    const name = (entry?.placeName ?? '').trim()
+    if (!byPlace.has(name)) byPlace.set(name, [])
+    byPlace.get(name).push(lineFor(entry))
+  }
+  return {
+    lines,
+    sections: [...byPlace].map(([name, placeLines]) => ({
+      name,
+      lines: placeLines,
+    })),
+  }
+}
+
+// About 11 m at the equator; used as the rounding grid for "the same
+// coordinates". A slightly larger metre threshold catches pairs that
+// fall on either side of a grid line (e.g. 8 m apart).
+export const COORD_DECIMALS = 4
+export const COORD_MERGE_METERS = 20
+
+export function coordKey(lat, long, decimals = COORD_DECIMALS) {
+  const la = parseFloat(lat)
+  const lo = parseFloat(long)
+  if (!Number.isFinite(la) || !Number.isFinite(lo)) return null
+  return `${la.toFixed(decimals)},${lo.toFixed(decimals)}`
+}
+
+// Great-circle distance in metres.
+export function metersBetween(lat1, long1, lat2, long2) {
+  const r = 6371000
+  const p1 = (Number(lat1) * Math.PI) / 180
+  const p2 = (Number(lat2) * Math.PI) / 180
+  const dPhi = p2 - p1
+  const dLambda = ((Number(long2) - Number(long1)) * Math.PI) / 180
+  const a =
+    Math.sin(dPhi / 2) ** 2 +
+    Math.cos(p1) * Math.cos(p2) * Math.sin(dLambda / 2) ** 2
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(Math.max(0, a))))
+}
+
+// Items (each with lat, long) grouped as one physical location: same
+// rounded coordinates, or within COORD_MERGE_METERS. Singletons included.
+// Order of groups follows the first item of each group in the input.
+export function groupByCoordinates(items, meters = COORD_MERGE_METERS) {
+  const list = (items ?? []).filter(
+    it =>
+      Number.isFinite(parseFloat(it?.lat)) &&
+      Number.isFinite(parseFloat(it?.long))
+  )
+  const n = list.length
+  const parent = list.map((_, i) => i)
+  const find = i => {
+    let x = i
+    while (parent[x] !== x) x = parent[x]
+    let y = i
+    while (parent[y] !== y) {
+      const next = parent[y]
+      parent[y] = x
+      y = next
+    }
+    return x
+  }
+  const unite = (a, b) => {
+    const pa = find(a)
+    const pb = find(b)
+    if (pa !== pb) parent[pb] = pa
+  }
+  // A cell a little larger than the threshold, so neighbours are nearby.
+  const cell = 0.0003
+  const grid = new Map()
+  const cellOf = (lat, lon) =>
+    `${Math.floor(lat / cell)},${Math.floor(lon / cell)}`
+  for (let i = 0; i < n; i += 1) {
+    const key = cellOf(parseFloat(list[i].lat), parseFloat(list[i].long))
+    const bucket = grid.get(key)
+    if (bucket) bucket.push(i)
+    else grid.set(key, [i])
+  }
+  for (let i = 0; i < n; i += 1) {
+    const la = parseFloat(list[i].lat)
+    const lo = parseFloat(list[i].long)
+    const ci = Math.floor(la / cell)
+    const cj = Math.floor(lo / cell)
+    for (let di = -1; di <= 1; di += 1) {
+      for (let dj = -1; dj <= 1; dj += 1) {
+        for (const j of grid.get(`${ci + di},${cj + dj}`) ?? []) {
+          if (j <= i) continue
+          if (metersBetween(la, lo, list[j].lat, list[j].long) <= meters) {
+            unite(i, j)
+          }
+        }
+      }
+    }
+  }
+  const groups = new Map()
+  const order = []
+  for (let i = 0; i < n; i += 1) {
+    const root = find(i)
+    if (!groups.has(root)) {
+      groups.set(root, [])
+      order.push(root)
+    }
+    groups.get(root).push(list[i])
+  }
+  return order.map(root => groups.get(root))
+}
+
+// How many unique names to show in a merged dot's title; the rest are
+// still on the events as place-name subheadings.
+export const MAX_TITLE_NAMES = 3
+
+export function mergedPlaceName(names) {
+  const unique = []
+  const seen = new Set()
+  for (const raw of names ?? []) {
+    const name = String(raw ?? '').trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    unique.push(name)
+  }
+  if (!unique.length) return ''
+  if (unique.length <= MAX_TITLE_NAMES) return unique.join(' · ')
+  return `${unique.slice(0, MAX_TITLE_NAMES).join(' · ')} · +${
+    unique.length - MAX_TITLE_NAMES
+  }`
+}
+
+// One merged map place from a coordinate group: the handle of the
+// member with the most weight (events), a combined title, and a
+// count-weighted midpoint.
+export function mergePlaceGroup(
+  group,
+  {
+    weightOf = it => it.count ?? it.entries?.length ?? 1,
+    nameOf = it => it.name,
+  } = {}
+) {
+  if (!group?.length) return null
+  const ranked = [...group].sort(
+    (a, b) =>
+      (Number(weightOf(b)) || 0) - (Number(weightOf(a)) || 0) ||
+      String(nameOf(a) ?? '').localeCompare(String(nameOf(b) ?? '')) ||
+      String(a.handle ?? '').localeCompare(String(b.handle ?? ''))
+  )
+  const names = []
+  const seen = new Set()
+  for (const it of ranked) {
+    const name = String(nameOf(it) ?? '').trim()
+    if (name && !seen.has(name)) {
+      seen.add(name)
+      names.push(name)
+    }
+  }
+  let wLat = 0
+  let wLong = 0
+  let w = 0
+  for (const it of group) {
+    const weight = Number(weightOf(it)) || 0
+    const c = weight > 0 ? weight : 1
+    wLat += parseFloat(it.lat) * c
+    wLong += parseFloat(it.long) * c
+    w += c
+  }
+  return {
+    handle: ranked[0].handle,
+    handles: group.map(it => it.handle),
+    name: mergedPlaceName(names),
+    names,
+    lat: w ? wLat / w : parseFloat(ranked[0].lat),
+    long: w ? wLong / w : parseFloat(ranked[0].long),
+  }
 }

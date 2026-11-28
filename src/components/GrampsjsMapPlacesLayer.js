@@ -16,7 +16,8 @@ const SOURCE = 'places'
 const TOP_MARGIN = 84
 const SIDE_MARGIN = 12
 
-// The places on the map as one dot each. A place can carry:
+// The places on the map as one dot each (merged when they share a
+// physical location). A place can carry:
 // - `count`: the number of events there (after the filters); the dot grows
 //   with it and shows it from two on,
 // - `color`: the dot colour,
@@ -24,7 +25,11 @@ const SIDE_MARGIN = 12
 //   hover and, on click, in a popup that stays open,
 // - `loadDetails`: an async function giving such groups (regular dots); on
 //   click a popup opens, loads them and offers the place details.
-// Places with neither select the place on click, as before.
+// - `handles`: every place handle folded into this dot; highlighting any
+//   of them highlights the dot.
+// - `placeLinks`: Show place buttons for a merged regular dot, one per
+//   original place.
+// Places with neither groups nor loadDetails select the place on click.
 class GrampsjsMapPlacesLayer extends LitElement {
   static get properties() {
     return {
@@ -52,7 +57,9 @@ class GrampsjsMapPlacesLayer extends LitElement {
   }
 
   _placeByHandle(handle) {
-    return (this.places || []).find(p => p.handle === handle)
+    return (this.places || []).find(
+      p => p.handle === handle || (p.handles ?? []).includes(handle)
+    )
   }
 
   _t(s, ...args) {
@@ -111,22 +118,40 @@ class GrampsjsMapPlacesLayer extends LitElement {
         head.appendChild(document.createTextNode(group.label))
         list.appendChild(head)
       }
-      for (const line of group.lines ?? []) {
-        const div = document.createElement('div')
-        div.className = 'line'
-        div.textContent = line
-        list.appendChild(div)
+      const chunks = group.sections?.length
+        ? group.sections
+        : [{name: '', lines: group.lines}]
+      for (const section of chunks) {
+        if (section.name) {
+          const sub = document.createElement('div')
+          sub.className = 'place-name'
+          sub.textContent = section.name
+          list.appendChild(sub)
+        }
+        for (const line of section.lines ?? []) {
+          const div = document.createElement('div')
+          div.className = 'line'
+          div.textContent = line
+          list.appendChild(div)
+        }
       }
     }
     if (list.childNodes.length) root.appendChild(list)
-    if (place.loadDetails) {
+    const links = place.placeLinks?.length
+      ? place.placeLinks
+      : place.loadDetails
+      ? [{handle: place.handle, name: ''}]
+      : []
+    for (const link of links) {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'place-link'
-      button.textContent = this._t('Show place')
+      button.textContent = link.name
+        ? this._t('Show place: %s', link.name)
+        : this._t('Show place')
       button.addEventListener('click', () => {
         this._clickPopup?.remove()
-        fireEvent(this, 'map:marker-clicked', {handle: place.handle})
+        fireEvent(this, 'map:marker-clicked', {handle: link.handle})
       })
       root.appendChild(button)
     }
@@ -278,7 +303,7 @@ class GrampsjsMapPlacesLayer extends LitElement {
         if (!feature) return
         e.originalEvent.stopPropagation()
         const place = this._placeByHandle(feature.properties.handle)
-        if (place?.groups || place?.loadDetails) {
+        if (place?.groups || place?.loadDetails || place?.placeLinks?.length) {
           this._openClickPopup(place, feature.geometry.coordinates.slice())
           return
         }
@@ -359,7 +384,9 @@ class GrampsjsMapPlacesLayer extends LitElement {
       return {
         place,
         count,
-        highlighted: highlighted.has(place.handle),
+        highlighted:
+          highlighted.has(place.handle) ||
+          (place.handles ?? []).some(h => highlighted.has(h)),
       }
     })
     return {

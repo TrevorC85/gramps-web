@@ -5,6 +5,7 @@ selected person and their ancestors, from
 */
 
 import {eventMatches} from './mapFilters.js'
+import {groupByCoordinates, mergePlaceGroup} from './mapDots.js'
 
 // Generation choices of the picker; 0 means all generations.
 export const ANCESTOR_GENERATIONS = [2, 3, 5, 10, 0]
@@ -63,8 +64,9 @@ function hasCoords(place) {
   )
 }
 
-// Pins for the map: one per place with coordinates that has at least one
-// event matching the filters ({years, eventTypes} as in mapFilters.js).
+// Pins for the map: one per physical location that has at least one event
+// matching the filters ({years, eventTypes} as in mapFilters.js). Places
+// that share coordinates (or sit within a few metres) become one pin.
 // Each pin is coloured by the nearest generation with a matching event there
 // and lists who had which event there, nearest generation and earliest first.
 export function ancestorPins(data, {years = null, eventTypes = []} = {}) {
@@ -84,6 +86,7 @@ export function ancestorPins(data, {years = null, eventTypes = []} = {}) {
       typeLabel: event.type_label || event.type,
       year: event.year ?? null,
       generation: event.generation ?? 0,
+      placeName: place.title || place.name || '',
     })
     byPlace.set(place.handle, entries)
   }
@@ -94,7 +97,8 @@ export function ancestorPins(data, {years = null, eventTypes = []} = {}) {
       (a, b) =>
         a.generation - b.generation ||
         (a.year ?? Infinity) - (b.year ?? Infinity) ||
-        a.typeLabel.localeCompare(b.typeLabel)
+        a.typeLabel.localeCompare(b.typeLabel) ||
+        (a.names[0] ?? '').localeCompare(b.names[0] ?? '')
     )
     const generation = entries[0].generation
     pins.push({
@@ -107,7 +111,25 @@ export function ancestorPins(data, {years = null, eventTypes = []} = {}) {
       entries,
     })
   }
-  return pins
+  return groupByCoordinates(pins).map(group => {
+    const merged = mergePlaceGroup(group, {weightOf: p => p.entries.length})
+    const entries = group
+      .flatMap(p => p.entries)
+      .sort(
+        (a, b) =>
+          a.generation - b.generation ||
+          (a.year ?? Infinity) - (b.year ?? Infinity) ||
+          a.typeLabel.localeCompare(b.typeLabel) ||
+          (a.names[0] ?? '').localeCompare(b.names[0] ?? '')
+      )
+    const generation = entries[0].generation
+    return {
+      ...merged,
+      color: generationColor(generation),
+      generation,
+      entries,
+    }
+  })
 }
 
 // One line of a pin's popup, e.g. "Example, Joy · Birth · 1928" (names can
