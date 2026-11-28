@@ -458,12 +458,17 @@ export function objectDescription(type, obj, strings) {
   }
 }
 
+// Full hierarchy (city, state/province, country) when the API provided it
+// in profile.place; otherwise the place's own name.
+export function eventPlaceDisplay(eventProfile) {
+  return eventProfile?.place || eventProfile?.place_name || ''
+}
+
 // Event profile as "<symbol> <date>, <place>"; empty without date and place
 function eventSummary(symbol, eventProfile) {
-  const parts = [
-    eventProfile?.date,
-    eventProfile?.place_name || eventProfile?.place,
-  ].filter(Boolean)
+  const parts = [eventProfile?.date, eventPlaceDisplay(eventProfile)].filter(
+    Boolean
+  )
   return parts.length ? `${symbol} ${parts.join(', ')}` : ''
 }
 
@@ -483,7 +488,7 @@ export function objectDetail(type, obj, strings, settings = {}) {
       return `
     ${obj?.profile?.date || ''}${
         obj?.profile?.place && obj?.profile?.date ? ', ' : ''
-      }${obj?.profile?.place_name || obj?.profile?.place || ''}
+      }${eventPlaceDisplay(obj?.profile)}
     `
     case 'place':
       return `

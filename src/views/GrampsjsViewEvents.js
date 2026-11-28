@@ -4,6 +4,7 @@ Events list view
 
 import {GrampsjsViewObjectsBase} from './GrampsjsViewObjectsBase.js'
 import {
+  eventPlaceDisplay,
   prettyTimeDiffTimestamp,
   filterCounts,
   personTitleFromProfile,
@@ -94,7 +95,7 @@ export class GrampsjsViewEvents extends GrampsjsViewObjectsBase {
       grampsId: row.gramps_id,
       type: row?.profile?.type,
       date: row?.profile?.date,
-      place: row?.profile?.place_name || row?.profile?.place,
+      place: eventPlaceDisplay(row?.profile),
       participants: [...people, ...families].join(', '),
       description: row?.description,
       change: prettyTimeDiffTimestamp(row.change, this.appState.i18n.lang),

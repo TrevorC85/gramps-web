@@ -3,7 +3,11 @@ Families list view
 */
 
 import {GrampsjsViewObjectsBase} from './GrampsjsViewObjectsBase.js'
-import {prettyTimeDiffTimestamp, filterCounts} from '../util.js'
+import {
+  eventPlaceDisplay,
+  prettyTimeDiffTimestamp,
+  filterCounts,
+} from '../util.js'
 import {
   associationsFilter,
   privacyFilter,
@@ -82,7 +86,7 @@ export class GrampsjsViewFamilies extends GrampsjsViewObjectsBase {
       }`,
       relationship: row?.profile?.relationship,
       marriageDate: row?.profile?.marriage?.date,
-      marriagePlace: row?.profile?.marriage?.place_name,
+      marriagePlace: eventPlaceDisplay(row?.profile?.marriage),
       children: row?.profile?.children?.length,
       change: prettyTimeDiffTimestamp(row.change, this.appState.i18n.lang),
     }

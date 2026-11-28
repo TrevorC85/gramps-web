@@ -4,7 +4,7 @@ import '@material/web/iconbutton/icon-button.js'
 
 import {mdiLinkOff, mdiLinkPlus, mdiPencil, mdiPlus} from '@mdi/js'
 
-import {fireEvent, objectIconPath} from '../util.js'
+import {eventPlaceDisplay, fireEvent, objectIconPath} from '../util.js'
 import './GrampsjsIcon.js'
 import './GrampsjsObjectLink.js'
 import './GrampsjsFormEditFamily.js'
@@ -112,9 +112,7 @@ export class GrampsjsFamily extends GrampsjsObject {
                     <span class="sym">${marriageSymbol}</span>
                     ${marriage.date || ''}
                     ${marriage.place
-                      ? `${this._('in')} ${
-                          marriage.place_name || marriage.place
-                        }`
+                      ? `${this._('in')} ${eventPlaceDisplay(marriage)}`
                       : ''}
                   </span>`
                 : ''}
@@ -122,7 +120,9 @@ export class GrampsjsFamily extends GrampsjsObject {
                 ? html`<span class="parent-dates">
                     <span class="sym">${divorceSymbol}</span>
                     ${divorce.date || ''}
-                    ${divorce.place ? `${this._('in')} ${divorce.place}` : ''}
+                    ${divorce.place
+                      ? `${this._('in')} ${eventPlaceDisplay(divorce)}`
+                      : ''}
                   </span>`
                 : ''}
             </div>

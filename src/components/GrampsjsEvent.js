@@ -9,7 +9,12 @@ import './GrampsjsFormEditEventDetails.js'
 import './GrampsjsFormEditTitle.js'
 import './GrampsjsIcon.js'
 import './GrampsjsTooltip.js'
-import {emptyDate, fireEvent, objectIconPath} from '../util.js'
+import {
+  emptyDate,
+  eventPlaceDisplay,
+  fireEvent,
+  objectIconPath,
+} from '../util.js'
 import './GrampsjsObjectLink.js'
 
 export class GrampsjsEvent extends GrampsjsObject {
@@ -95,8 +100,9 @@ export class GrampsjsEvent extends GrampsjsObject {
                   <grampsjs-object-link
                     object-type="place"
                     gramps-id="${this.data.extended.place.gramps_id}"
-                    >${this.data.profile.place_name ||
-                    this.data.profile.place}</grampsjs-object-link
+                    >${eventPlaceDisplay(
+                      this.data.profile
+                    )}</grampsjs-object-link
                   >
                 </dd>
               </div>

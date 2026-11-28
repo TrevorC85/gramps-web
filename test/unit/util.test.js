@@ -4,6 +4,7 @@ import {
   translate,
   objectDescription,
   objectDetail,
+  eventPlaceDisplay,
   prefixSearchQuery,
   personTitleFromProfile,
   personDisplayName,
@@ -85,6 +86,49 @@ describe('translate', () => {
     expect(result).to.equal('* 1850, Paris † 1920, Berlin')
   })
 
+  it('prefers the full place hierarchy over place_name in person detail', () => {
+    const result = objectDetail(
+      'person',
+      {
+        profile: {
+          birth: {
+            date: '1850',
+            place_name: 'Philadelphia',
+            place:
+              'Philadelphia, Philadelphia County, Pennsylvania, United States',
+          },
+          death: {
+            date: '1920',
+            place_name: 'New Jersey',
+            place: 'New Jersey, United States',
+          },
+        },
+      },
+      {}
+    )
+    expect(result).to.equal(
+      '* 1850, Philadelphia, Philadelphia County, Pennsylvania, United States † 1920, New Jersey, United States'
+    )
+  })
+
+  it('prefers the full place hierarchy over place_name in event detail', () => {
+    const result = objectDetail(
+      'event',
+      {
+        profile: {
+          date: '1872-01-15',
+          place_name: 'Springfield',
+          place: 'Springfield, Hampden County, Massachusetts, United States',
+        },
+      },
+      {}
+    )
+    expect(result).to.include(
+      'Springfield, Hampden County, Massachusetts, United States'
+    )
+    expect(result).not.to.match(/Springfield(?!, Hampden)/)
+  })
+
   it('strips leading underscore', () => {
     expect(translate(strings, '_Save')).to.equal('Guardar')
   })
@@ -95,6 +139,28 @@ describe('translate', () => {
 
   it('returns empty string for undefined key', () => {
     expect(translate(strings, undefined)).to.equal('')
+  })
+})
+
+describe('eventPlaceDisplay', () => {
+  it('prefers the full hierarchy when both fields are present', () => {
+    expect(
+      eventPlaceDisplay({
+        place_name: 'Seattle',
+        place: 'Seattle, King County, Washington, United States',
+      })
+    ).to.equal('Seattle, King County, Washington, United States')
+  })
+
+  it('falls back to place_name when the full string is missing', () => {
+    expect(eventPlaceDisplay({place_name: 'West Springfield'})).to.equal(
+      'West Springfield'
+    )
+  })
+
+  it('returns an empty string when there is no place', () => {
+    expect(eventPlaceDisplay({})).to.equal('')
+    expect(eventPlaceDisplay(undefined)).to.equal('')
   })
 })
 
