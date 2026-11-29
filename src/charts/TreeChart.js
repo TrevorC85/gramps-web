@@ -256,7 +256,7 @@ export class TreeChart extends ChartCanvas {
   drawnLinks(layout) {
     this._styled = Boolean(layout.styledLinks)
     return layout.styledLinks
-      ? withLanes(layout.links, Boolean(layout.vertical))
+      ? withLanes(layout.links, Boolean(layout.vertical), {boxWidth, boxHeight})
       : withSharedParts(layout.links, Boolean(layout.vertical))
   }
 

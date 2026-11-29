@@ -43,9 +43,12 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       expanded: {type: Object},
       nameDisplayFormat: {type: String},
       canEdit: {type: Boolean},
-      // Collins: show up to four parents (birth and adoptive or step/foster)
-      // and style links by relation and confidence. The data must come from
-      // the IsLessThanNthGenerationAncestorOfAllFamilies rule.
+      // Collins: style links by relation and confidence; ancestors show up
+      // to four parents (birth and adoptive or step/foster), descendants
+      // the children of all families, with their other parent families on a
+      // badge. The data must come from the
+      // IsLessThanNthGenerationAncestorOfAllFamilies rule and include
+      // `parent_family_list`.
       allParents: {type: Boolean},
       _linkInfo: {state: true},
     }
@@ -64,6 +67,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
     this._linkInfo = new Map()
     this._linkRequest = 0
     this._linkPending = false
+    this._linkLoaded = false
     this._chart = new TreeChart()
   }
 
@@ -119,20 +123,21 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
 
   // Collins: fetches the relation and confidence of the links of the
   // families the server's ancestor walk from the root person follows, in one
-  // request that does not wait for the people
+  // request that does not wait for the people (a descendant chart starts
+  // with none, and fetches the families of its links as they are drawn)
   async _fetchLinkInfo() {
     this._linkRequest += 1
     const request = this._linkRequest
     this._linkPending = true
-    const info = await fetchLinkConfidence(
-      this.appState,
-      this.grampsId,
-      this.nAnc
-    )
+    this._linkLoaded = false
+    const info = this.ancestors
+      ? await fetchLinkConfidence(this.appState, this.grampsId, this.nAnc)
+      : new Map()
     if (request !== this._linkRequest) {
       return
     }
     this._linkPending = false
+    this._linkLoaded = true
     this._linkInfo = info
     this._fetchMissingLinkInfo()
   }
@@ -140,7 +145,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
   // Collins: fetches the links of the people in the chart that the request
   // for the root person did not cover, such as expanded branches
   async _fetchMissingLinkInfo() {
-    if (this._linkPending || !this._linkInfo?.size) {
+    if (this._linkPending || !this._linkLoaded) {
       return
     }
     const request = this._linkRequest
@@ -152,7 +157,7 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
       .flatMap(link =>
         [link.meta, ...(link.meta?.others ?? [])].map(meta => [
           meta?.family,
-          link.source.handle,
+          meta?.child ?? link.source.handle,
         ])
       )
       .filter(
@@ -184,6 +189,8 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
         gapX: this.gapX,
         vertical: this.vertical,
         expanded: this.expanded,
+        allParents: this.allParents,
+        linkInfo: this._linkInfo,
       })
     }
     if (this.descendants) {
@@ -192,6 +199,8 @@ class GrampsjsTreeChart extends GrampsjsChartBase {
         gapX: this.gapX,
         vertical: this.vertical,
         expanded: this.expanded,
+        allParents: this.allParents,
+        linkInfo: this._linkInfo,
       })
     }
     return layoutAncestors(this._graph, handle, {

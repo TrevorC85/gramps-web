@@ -207,6 +207,7 @@ export function allParentLinks(graph, personHandle, linkInfo) {
         label: conf.label ?? '',
         disagree: Boolean(conf.disagree),
         known: Boolean(info),
+        child: personHandle,
       }
       if (!byParent.has(parent)) {
         byParent.set(parent, [])
@@ -229,22 +230,107 @@ export function allParentLinks(graph, personHandle, linkInfo) {
   return {links, more}
 }
 
+// Collins: the child links of a parent for the relation/confidence link
+// style, the counterpart of `allParentLinks` for descendants. Returns one
+// link per child of all families in which the person with `parentHandle` is
+// the father or the mother, in the order of the families and their
+// children (Gramps users sort them by birth), each with the child's
+// `handle` (also as `child`), an `id` for the tree path, the `relation`
+// (frel/mrel) of the child to this parent, the parent's `role`, the
+// `family` handle, the family's index among the child's parent families and
+// their count, and the confidence from `linkInfo`, like `allParentLinks`.
+// A child in two families of the parent (such as a birth child whom a
+// step-parent later adopted) gets one link, styled by their Birth link if
+// they have one, with the other family's link in `others`; `more` lists the
+// child's parent families that the link does not show (such as their birth
+// parents under an adoptive parent), as in `allParentLinks`.
+export function allChildLinks(graph, parentHandle, linkInfo) {
+  if (!parentHandle) {
+    return []
+  }
+  const byChild = new Map()
+  for (const family of graph.partnerFamilies(parentHandle)) {
+    const role =
+      (family.father_handle === parentHandle && 'father') ||
+      (family.mother_handle === parentHandle && 'mother') ||
+      null
+    if (!role) {
+      continue
+    }
+    for (const ref of family.child_ref_list ?? []) {
+      const childHandle = ref.ref
+      const info = linkInfo?.get(`${family.handle}:${childHandle}`)
+      const conf = info?.[role] ?? {}
+      const childFamilies = graph.parentFamilies(childHandle)
+      const index = childFamilies.findIndex(f => f.handle === family.handle)
+      const link = {
+        handle: childHandle,
+        child: childHandle,
+        relation:
+          (role === 'father' ? ref.frel : ref.mrel) ||
+          (role === 'father' ? info?.frel : info?.mrel) ||
+          'Birth',
+        role,
+        family: family.handle,
+        familyIndex: Math.max(0, index),
+        nFamilies: Math.max(1, childFamilies.length),
+        level: Number.isInteger(conf.level) ? conf.level : null,
+        confSource: conf.source ?? null,
+        label: conf.label ?? '',
+        disagree: Boolean(conf.disagree),
+        known: Boolean(info),
+      }
+      if (!byChild.has(childHandle)) {
+        byChild.set(childHandle, [])
+      }
+      byChild.get(childHandle).push(link)
+    }
+  }
+  return [...byChild.values()].map((all, childIndex) => {
+    const main = all.find(link => link.relation === 'Birth') ?? all[0]
+    const shown = new Set(all.map(link => link.family))
+    const more = graph
+      .parentFamilies(main.child)
+      .filter(family => !shown.has(family.handle))
+      .map(family => {
+        const ref =
+          family.child_ref_list?.find(({ref: r}) => r === main.child) ?? {}
+        return {
+          family: family.handle,
+          grampsId: family.gramps_id ?? '',
+          frel: ref.frel || 'Birth',
+          mrel: ref.mrel || 'Birth',
+        }
+      })
+    return {
+      ...main,
+      id: `c${childIndex}`,
+      ...(all.length > 1 ? {others: all.filter(link => link !== main)} : {}),
+      more,
+    }
+  })
+}
+
 // Returns the descendants of the person with `handle` as a tree of `depth`
 // generations. A node's `id` is its path from the root, such as `pc0c2` for
 // the third child of the first child. The people with a handle in `expanded`
-// get one more generation of descendants.
+// get one more generation of descendants. Collins: with `allParents`, each
+// child carries its `link` (`allChildLinks`) for the relation/confidence
+// link style, and `moreFamilies`, its parent families that are not shown.
 export const getDescendantTree = (
   graph,
   handle,
   depth,
-  {expanded = new Set()} = {}
+  {expanded = new Set(), allParents = false, linkInfo = null} = {}
 ) => {
   const build = (personHandle, generations, i, label, onPath) => {
     if (generations === 0) {
       return {}
     }
     const tree = treeNode(graph, personHandle, label, i)
-    const children = graph.childRelations(personHandle)
+    const children = allParents
+      ? allChildLinks(graph, personHandle, linkInfo)
+      : graph.childRelations(personHandle)
     const [depthHere, path] = branchDepth(
       tree,
       personHandle,
@@ -256,18 +342,26 @@ export const getDescendantTree = (
     if (depthHere === 1) {
       return tree
     }
-    tree.children = children.map(
-      ({handle: childHandle, relation}, childInd) => ({
+    tree.children = children.map((child, childInd) => {
+      const node = {
         ...build(
-          childHandle,
+          child.handle,
           depthHere - 1,
           i + 1,
           `${label}c${childInd}`,
           path
         ),
-        relation,
-      })
-    )
+        relation: child.relation,
+      }
+      if (allParents) {
+        const {more, ...link} = child
+        node.link = link
+        if (more.length) {
+          node.moreFamilies = more
+        }
+      }
+      return node
+    })
     return tree
   }
   return build(handle, depth, 0, 'p', new Set())

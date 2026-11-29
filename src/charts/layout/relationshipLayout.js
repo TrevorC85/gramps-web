@@ -231,6 +231,12 @@ export function relationshipModel(graph) {
           fromPerson: couple ? undefined : parents[0],
           toPerson: person.handle,
           relation: childRelation(family, person.handle, parents),
+          // Collins: the family and the parents (with their roles) that the
+          // edge stands for, for the relation/confidence link style
+          linkFamily: family,
+          linkParents: parents.map(parent =>
+            parent === family.father_handle ? 'father' : 'mother'
+          ),
         }
         const key = `${couple ? family.handle : edge.fromPerson}->${
           person.handle
@@ -240,6 +246,8 @@ export function relationshipModel(graph) {
           edgesByKey.set(key, edge)
         } else if (edge.relation === 'Birth') {
           existing.relation = 'Birth'
+          existing.linkFamily = edge.linkFamily
+          existing.linkParents = edge.linkParents
         }
       }
     }
@@ -602,6 +610,9 @@ function readLayout(output, model, graph, rootHandle, options) {
   model.edges.forEach((edge, i) => {
     const source = sourceOf(edge)
     const target = people.get(edge.toPerson)
+    const childRef =
+      edge.linkFamily?.child_ref_list?.find(({ref}) => ref === edge.toPerson) ??
+      {}
     const link = {
       key: `${source.key}->${target.key}`,
       kind: 'child',
@@ -609,6 +620,13 @@ function readLayout(output, model, graph, rootHandle, options) {
       source,
       target,
       points: [],
+      // Collins: for the relation/confidence link style
+      family: edge.linkFamily?.handle,
+      familyGrampsId: edge.linkFamily?.gramps_id ?? '',
+      child: edge.toPerson,
+      roles: edge.linkParents ?? [],
+      frel: childRef.frel || 'Birth',
+      mrel: childRef.mrel || 'Birth',
     }
     links.push(link)
     const sourceGroup = model.groupOfPerson.get(

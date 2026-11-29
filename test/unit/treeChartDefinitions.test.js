@@ -24,6 +24,8 @@ describe('chart definitions', () => {
       descendants: 4,
       orientation: 'horizontal',
       nameDisplayFormat: chartNameDisplayFormat.surnameThenGiven,
+      // Collins: the relation/confidence link style is on by default
+      linkStyle: 'on',
     })
   })
 
@@ -258,6 +260,7 @@ describe('GrampsjsViewTree', () => {
       'setting-descendants',
       'setting-orientation',
       'setting-nameDisplayFormat',
+      'setting-linkStyle',
     ])
     expect(Object.values(hourglass)).not.toContain(
       descendant['setting-nameDisplayFormat']

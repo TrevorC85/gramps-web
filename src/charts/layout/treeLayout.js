@@ -96,6 +96,28 @@ function withBounds({nodes, links}, {vertical, boxWidth, boxHeight, padding}) {
 // node at the end of a branch whose relatives in that direction are not shown
 // gets `expandable`, 'ancestors' or 'descendants'.
 
+// Collins: links styled by relation and confidence, with a legend of the
+// styles in use beside the root person's card (`placement` says on which
+// side, away from the people: see `legendBox`), inside the bounds so that it
+// never covers the chart and is part of SVG downloads
+function withLegend(layout, settings, placement) {
+  const root = layout.nodes.find(node => node.generation === 0)
+  const legend = legendBox(legendEntries(layout.links), root, {
+    ...settings,
+    placement,
+    bounds: layout.bounds,
+  })
+  const bounds = legend
+    ? {
+        xMin: Math.min(layout.bounds.xMin, legend.x),
+        xMax: Math.max(layout.bounds.xMax, legend.x + legend.width),
+        yMin: Math.min(layout.bounds.yMin, legend.y),
+        yMax: Math.max(layout.bounds.yMax, legend.y + legend.height),
+      }
+    : layout.bounds
+  return {...layout, bounds, legend, styledLinks: true}
+}
+
 export function layoutAncestors(
   graph,
   handle,
@@ -108,55 +130,59 @@ export function layoutAncestors(
     linkInfo,
   })
   const layout = withBounds(layoutTree(data, 1, settings), settings)
-  if (!allParents) {
-    return layout
-  }
-  // Collins: links styled by relation and confidence, with a legend of the
-  // styles in use beside the root person's card, inside the bounds so that it
-  // never covers the chart and is part of SVG downloads
-  const root = layout.nodes.find(node => node.generation === 0)
-  const legend = legendBox(legendEntries(layout.links), root, settings)
-  const bounds = legend
-    ? {
-        xMin: Math.min(layout.bounds.xMin, legend.x),
-        xMax: Math.max(layout.bounds.xMax, legend.x + legend.width),
-        yMin: Math.min(layout.bounds.yMin, legend.y),
-        yMax: Math.max(layout.bounds.yMax, legend.y + legend.height),
-      }
-    : layout.bounds
-  return {...layout, bounds, legend, styledLinks: true}
+  return allParents ? withLegend(layout, settings, 'ancestors') : layout
 }
 
 export function layoutDescendants(
   graph,
   handle,
-  {depth, expanded = new Set(), ...options}
+  {depth, expanded = new Set(), allParents = false, linkInfo = null, ...options}
 ) {
   const settings = {...treeLayoutDefaults, ...options}
-  const data = getDescendantTree(graph, handle, Math.max(depth, 1), {expanded})
-  return withBounds(layoutTree(data, -1, settings), settings)
+  const data = getDescendantTree(graph, handle, Math.max(depth, 1), {
+    expanded,
+    allParents,
+    linkInfo,
+  })
+  const layout = withBounds(layoutTree(data, -1, settings), settings)
+  return allParents ? withLegend(layout, settings, 'descendants') : layout
 }
 
 export function layoutHourglass(
   graph,
   handle,
-  {ancestorDepth, descendantDepth, expanded = new Set(), ...options}
+  {
+    ancestorDepth,
+    descendantDepth,
+    expanded = new Set(),
+    allParents = false,
+    linkInfo = null,
+    ...options
+  }
 ) {
   const settings = {...treeLayoutDefaults, ...options}
   const ancestors = layoutTree(
-    getTree(graph, handle, Math.max(ancestorDepth, 1), false, {expanded}),
+    getTree(graph, handle, Math.max(ancestorDepth, 1), false, {
+      expanded,
+      allParents,
+      linkInfo,
+    }),
     1,
     settings
   )
   const descendants = layoutTree(
-    getDescendantTree(graph, handle, Math.max(descendantDepth, 1), {expanded}),
+    getDescendantTree(graph, handle, Math.max(descendantDepth, 1), {
+      expanded,
+      allParents,
+      linkInfo,
+    }),
     -1,
     settings
   )
   // Both halves start at the root person, who is shown once
   const [root] = ancestors.nodes
   const [descendantRoot, ...descendantNodes] = descendants.nodes
-  return withBounds(
+  const layout = withBounds(
     {
       nodes: [...ancestors.nodes, ...descendantNodes],
       links: [
@@ -169,4 +195,5 @@ export function layoutHourglass(
     },
     settings
   )
+  return allParents ? withLegend(layout, settings, 'hourglass') : layout
 }

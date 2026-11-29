@@ -84,7 +84,7 @@ export function shortLabel(label, max = 32) {
   return first.length > max ? `${first.slice(0, max - 1)}…` : first
 }
 
-const ordinal = ['1st', '2nd']
+const ordinal = ['1st', '2nd', '3rd', '4th', '5th', '6th']
 
 // Hover text of a link: relationship, confidence and its source
 export function linkTitle(link, translate = s => s) {
@@ -148,6 +148,80 @@ function otherSummary(link, _) {
   return parts.join(', ')
 }
 
+// --------------------------------------------- family links (relationship)
+
+// Collins: the style of a link of the relationship chart, which runs from a
+// family (or a single parent) to a child and so can stand for two parents.
+// `link` has the `family` handle, the `child` handle, the `roles` of the
+// parents it is drawn from and their relations `frel`, `mrel`; `linkInfo`
+// is the Map from `fetchFamilyLinkConfidence`. Returns the link's
+// `relation` (as the chart shows it: the first relation that is not Birth),
+// the confidence of the parent with that relation (`level`, `confSource`,
+// `label`, `disagree`, as for tree links) and `parents`, the relation and
+// confidence of each parent, for the hover text.
+export function familyLinkStyle(link, linkInfo) {
+  const info = linkInfo?.get(`${link.family}:${link.child}`)
+  const parents = (link.roles ?? []).map(role => {
+    const conf = info?.[role] ?? {}
+    return {
+      role,
+      relation:
+        (role === 'father' ? link.frel : link.mrel) ||
+        (role === 'father' ? info?.frel : info?.mrel) ||
+        'Birth',
+      level: Number.isInteger(conf.level) ? conf.level : null,
+      confSource: conf.source ?? null,
+      label: conf.label ?? '',
+      disagree: Boolean(conf.disagree),
+    }
+  })
+  const main =
+    parents.find(parent => parent.relation === link.relation) ??
+    parents[0] ??
+    {}
+  return {
+    relation: link.relation,
+    role: main.role ?? 'father',
+    level: Number.isInteger(main.level) ? main.level : null,
+    confSource: main.confSource ?? null,
+    label: main.label ?? '',
+    disagree: Boolean(main.disagree),
+    parents,
+    known: Boolean(info),
+  }
+}
+
+// Hover text of a relationship chart link from `familyLinkStyle`: one line
+// per parent with their relationship and confidence
+export function familyLinkTitle(style, translate = s => s) {
+  const _ = translate
+  if (!style.parents?.length) {
+    return _(style.relation)
+  }
+  return style.parents
+    .map(parent => {
+      const role = parent.role === 'mother' ? _('Mother') : _('Father')
+      const parts = [`${role}: ${_(parent.relation)}`]
+      if (hasLevel(parent)) {
+        const level = clampLevel(parent.level)
+        const label = shortLabel(parent.label)
+        parts.push(
+          `${_('Confidence')}: ${_(levelNames[level])} (${level}/4), ${
+            parent.confSource === 'citation'
+              ? _('citation')
+              : _('confidence note')
+          }${label ? ` “${label}”` : ''}${
+            parent.disagree ? ` (${_('citations disagree')})` : ''
+          }`
+        )
+      } else {
+        parts.push(`${_('Confidence')}: ${_('none')}`)
+      }
+      return parts.join(' — ')
+    })
+    .join('\n')
+}
+
 // --------------------------------------------------------------- legend
 
 const legendRow = 18
@@ -178,18 +252,44 @@ export function legendEntries(links) {
   return {relations, levels, none}
 }
 
-// Size and place of the legend, beside the root person's card, away from
-// the ancestors: left of it in columns, below it in rows
-export function legendBox(entries, root, {vertical, boxWidth, boxHeight}) {
+// The height of a legend with `entries` (from `legendEntries`)
+export function legendHeight(entries) {
+  const rows =
+    entries.relations.length + entries.levels.length + (entries.none ? 1 : 0)
+  return 2 * legendHeader + rows * legendRow + 2 * legendPad
+}
+
+// Size and place of the legend, beside the root person's card, on the side
+// with no people (`placement`):
+// - 'ancestors' (default): away from the ancestors, left of the card in
+//   columns, below it in rows;
+// - 'descendants': away from the descendants, right of it in columns, above
+//   it in rows;
+// - 'hourglass': across the generations from the root person, beyond the
+//   chart's `bounds` (where no lines run): below it in columns, right of it
+//   in rows.
+export function legendBox(
+  entries,
+  root,
+  {vertical, boxWidth, boxHeight, placement = 'ancestors', bounds = null}
+) {
   if (!entries || !root) {
     return null
   }
-  const rows =
-    entries.relations.length + entries.levels.length + (entries.none ? 1 : 0)
-  const height = 2 * legendHeader + rows * legendRow + 2 * legendPad
-  const [x, y] = vertical
-    ? [root.x - legendWidth / 2, root.y + boxHeight / 2 + legendGap]
-    : [root.x - boxWidth / 2 - legendGap - legendWidth, root.y - height / 2]
+  const height = legendHeight(entries)
+  const left = root.x - boxWidth / 2 - legendGap - legendWidth
+  const right = root.x + boxWidth / 2 + legendGap
+  const centreX = root.x - legendWidth / 2
+  const centreY = root.y - height / 2
+  const above = root.y - boxHeight / 2 - legendGap - height
+  const below = root.y + boxHeight / 2 + legendGap
+  const [x, y] = {
+    ancestors: vertical ? [centreX, below] : [left, centreY],
+    descendants: vertical ? [centreX, above] : [right, centreY],
+    hourglass: vertical
+      ? [Math.max(right, (bounds?.xMax ?? 0) + legendGap / 3), centreY]
+      : [centreX, Math.max(below, (bounds?.yMax ?? 0) + legendGap / 3)],
+  }[placement] ?? [left, centreY]
   return {...entries, x, y, width: legendWidth, height}
 }
 

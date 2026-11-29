@@ -2,6 +2,17 @@ import {ChartCanvas, place} from './ChartCanvas.js'
 import {cornerRadius, roundedPath, sameX} from './connectors.js'
 import {appendFamilyMarker, familyMarkerPosition} from './familyMarker.js'
 import {relationshipLayoutDefaults} from './layout/relationshipLayout.js'
+import {
+  drawLegend,
+  familyLinkStyle,
+  familyLinkTitle,
+  legendEntries,
+  legendHeight,
+  legendWidth,
+  linkDash,
+  linkWidth,
+  relationColor,
+} from './linkStyle.js'
 
 const {boxWidth, boxHeight} = relationshipLayoutDefaults
 
@@ -106,11 +117,62 @@ function trunksAndBranches(links) {
 
 // Draws layouts from `layoutRelationships`. Nodes are matched across layouts
 // by their keys, which stay the same when the root person changes.
+//
+// Collins: with the update option `linkStyle`, a Map of link confidence
+// (`fetchFamilyLinkConfidence`), each child link is coloured by the child's
+// relation and as wide as its confidence, as in the tree charts, with hover
+// text and a legend above the chart. Without it the chart is unchanged.
 export class RelationshipChart extends ChartCanvas {
   constructor() {
     super()
     this._rootHandle = null
     this._shadowHandles = new Set()
+    this._linkStyle = null
+    this._linkLegend = null
+    this._interactive = true
+    this._translate = s => s
+    this._legend = this._svg
+      .select('#chart-content')
+      .append('g')
+      .attr('class', 'link-legend')
+    this.viewport.onZoom('link-style', k => {
+      if (this._linkStyle && this._interactive) {
+        this._zoomLinks(this._links.selectAll('.link'), k)
+      }
+    })
+  }
+
+  // Collins: widths and dashes of styled child links at zoom level `k`
+  _zoomLinks(links, k) {
+    links
+      .filter(link => link.kind !== 'trunk')
+      .attr('stroke-width', link => linkWidth(link.style, k))
+      .attr('stroke-dasharray', link => linkDash(link.style, k))
+  }
+
+  // Collins: the legend of the styled links of `layout`, above the chart at
+  // its left, or null
+  _legendOf(layout) {
+    // `legendEntries` reads the confidence from `meta`, as tree links have it
+    const styles = layout.links
+      .filter(link => link.kind === 'child')
+      .map(link => {
+        const style = familyLinkStyle(link, this._linkStyle)
+        return {relation: style.relation, meta: style}
+      })
+    const entries = legendEntries(styles)
+    if (!entries || !layout.bounds) {
+      return null
+    }
+    // Above the chart at its left, where wide charts have room to spare
+    const height = legendHeight(entries)
+    return {
+      ...entries,
+      x: layout.bounds.xMin,
+      y: layout.bounds.yMin - 30 - height,
+      width: legendWidth,
+      height,
+    }
   }
 
   get boxSize() {
@@ -123,11 +185,25 @@ export class RelationshipChart extends ChartCanvas {
 
   // Besides the root person's card, the cards of the people with
   // `shadowHandles` get a shadow
-  prepare(layout, {shadowHandles = []} = {}) {
+  prepare(layout, options = {}) {
+    const {shadowHandles = []} = options
     this._rootHandle = layout.root?.handle ?? null
     this._shadowHandles = new Set(shadowHandles)
+    this._interactive = options.interactive ?? true
+    this._translate = options.translate ?? (s => s)
+    this._linkStyle = options.linkStyle ?? null
+    this._linkLegend = this._linkStyle ? this._legendOf(layout) : null
+    const legend = this._linkLegend
+    const bounds = legend
+      ? {
+          xMin: layout.bounds.xMin,
+          xMax: Math.max(layout.bounds.xMax, legend.x + legend.width),
+          yMin: Math.min(layout.bounds.yMin, legend.y),
+          yMax: layout.bounds.yMax,
+        }
+      : layout.bounds
     return {
-      bounds: layout.bounds,
+      bounds,
       rootHandle: this._rootHandle,
       candidates: layout.nodes
         .filter(node => this.isRootPerson(node))
@@ -209,6 +285,17 @@ export class RelationshipChart extends ChartCanvas {
 
   styleLinks(links, palette) {
     this._links.attr('stroke', palette.link).attr('stroke-width', 1.5)
+    if (this._linkStyle) {
+      this._styleLinks(links, palette)
+      return
+    }
+    links
+      .attr('stroke', null)
+      .attr('stroke-width', null)
+      .attr('stroke-linecap', null)
+      .attr('data-relation', null)
+      .attr('data-level', null)
+    links.selectAll('title').remove()
     links.attr('stroke-dasharray', link =>
       (link.kind === 'child' && link.relation !== 'Birth') || link.dashed
         ? '6 4'
@@ -216,10 +303,51 @@ export class RelationshipChart extends ChartCanvas {
     )
   }
 
+  // Collins: a child link gets the colour of its relation, the width of its
+  // confidence and hover text; a trunk, which its children share, the
+  // colour of their relation if they all have the same, else that of Birth,
+  // and the width of a Normal link, solid
+  _styleLinks(links, palette) {
+    links.each(link => {
+      if (link.kind !== 'trunk') {
+        // eslint-disable-next-line no-param-reassign
+        link.style = familyLinkStyle(link, this._linkStyle)
+      }
+    })
+    const trunkRelation = trunk => {
+      const relations = new Set(trunk.branches.map(branch => branch.relation))
+      return relations.size === 1 ? [...relations][0] : 'Birth'
+    }
+    const trunks = links.filter(link => link.kind === 'trunk')
+    const children = links.filter(link => link.kind !== 'trunk')
+    trunks
+      .attr('stroke', trunk => relationColor(trunkRelation(trunk), palette))
+      .attr('stroke-width', 2)
+      .attr('stroke-dasharray', null)
+      .attr('stroke-linecap', 'butt')
+      .attr('data-relation', trunk => trunkRelation(trunk))
+      .attr('data-level', null)
+    trunks.selectAll('title').remove()
+    children
+      .attr('stroke', link => relationColor(link.style.relation, palette))
+      .attr('stroke-linecap', 'butt')
+      .attr('data-relation', link => link.style.relation)
+      .attr('data-level', link =>
+        Number.isInteger(link.style.level) ? link.style.level : 'none'
+      )
+    this._zoomLinks(children, this._interactive ? this.viewport.scale : 1)
+    children
+      .selectAll('title')
+      .data(link => [link])
+      .join('title')
+      .text(link => familyLinkTitle(link.style, this._translate))
+  }
+
   // Family markers are small, so they are redrawn on every update. The
   // marker of a family whose partners are not next to each other sits on a
   // bracket that joins the bottoms of their cards.
   drawExtras(nodes, {palette}) {
+    drawLegend(this._legend, this._linkLegend, palette, this._translate)
     const markers = nodes
       .filter(node => node.kind === 'family')
       .select('.family-marker')

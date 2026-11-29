@@ -36,14 +36,32 @@ const groupBy = (items, key) => {
   return [...groups.values()]
 }
 
-const offsetOf = (index, count) => (index - (count - 1) / 2) * slotSpacing
+// Least distance between the outermost slots and the edge of a card
+const slotInset = 16
+// Least room between the outermost lanes and the cards' edges
+const laneInset = 12
+
+const offsetOf = (index, count, spacing = slotSpacing) =>
+  (index - (count - 1) / 2) * spacing
+
+// The spacing of `count` slots on a card side of `span` (no limit if
+// unknown): many links, such as those to the children of a large family in
+// a descendant tree, move closer together to stay on the card
+const spacingFor = (count, span) =>
+  span && count > 1
+    ? Math.min(slotSpacing, Math.max(0, span - 2 * slotInset) / (count - 1))
+    : slotSpacing
 
 // Returns the links of a layout, each with the link's `meta` (relation,
 // role, family, confidence: from `allParentLinks`), `styled`, `vertical`, the
 // `across` offsets of its ends (`sourceOffset`, `targetOffset`) and its
-// `lane` and `lanes` count
-export function withLanes(links, vertical) {
+// `lane` and `lanes` count. The links of a card to each side (ancestors and
+// descendants in an hourglass chart) have their own slots and lanes. With
+// the card size (`boxWidth`, `boxHeight`), slots stay on the card.
+export function withLanes(links, vertical, {boxWidth, boxHeight} = {}) {
   const across = node => generationAxes(place(node), vertical)[1]
+  const along = node => generationAxes(place(node), vertical)[0]
+  const span = vertical ? boxWidth : boxHeight
   const drawn = links.map(link => ({
     ...(link.meta ?? {}),
     ...link,
@@ -56,18 +74,24 @@ export function withLanes(links, vertical) {
   }))
   // Links that end at one card arrive side by side
   for (const group of groupBy(drawn, link => link.target.key)) {
+    const spacing = spacingFor(group.length, span)
     group.forEach((link, i) => {
-      link.targetOffset = offsetOf(i, group.length)
+      link.targetOffset = offsetOf(i, group.length, spacing)
     })
   }
-  for (const group of groupBy(drawn, link => link.source.key)) {
+  const side = link => Math.sign(along(link.target) - along(link.source))
+  for (const group of groupBy(
+    drawn,
+    link => `${link.source.key}:${side(link)}`
+  )) {
     // Slots in the order of where the links arrive
     group.sort(
       (a, b) =>
         across(a.target) + a.targetOffset - (across(b.target) + b.targetOffset)
     )
+    const spacing = spacingFor(group.length, span)
     group.forEach((link, i) => {
-      link.sourceOffset = offsetOf(i, group.length)
+      link.sourceOffset = offsetOf(i, group.length, spacing)
     })
     const start = link => across(link.source) + link.sourceOffset
     const end = link => across(link.target) + link.targetOffset
@@ -104,8 +128,15 @@ export function lanePoints(
   const half = (vertical ? boxHeight : boxWidth) / 2 - inset
   const direction = Math.sign(g1 - g0) || 1
   const [a0, a1] = [g0 + direction * half, g1 - direction * half]
-  const middle =
-    (a0 + a1) / 2 + direction * (lane - (lanes - 1) / 2) * laneSpacing
+  // Many lanes move closer together to stay between the cards
+  const spacing =
+    lanes > 1
+      ? Math.min(
+          laneSpacing,
+          Math.max(0, Math.abs(a1 - a0) - 2 * laneInset) / (lanes - 1)
+        )
+      : laneSpacing
+  const middle = (a0 + a1) / 2 + direction * (lane - (lanes - 1) / 2) * spacing
   return [
     point(a0, s0 + sourceOffset),
     point(middle, s0 + sourceOffset),

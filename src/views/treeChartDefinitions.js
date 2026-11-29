@@ -111,19 +111,26 @@ const orientationSetting = (key, {descendants = false} = {}) => ({
   default: 'horizontal',
 })
 
-// Collins: whether the ancestor tree shows up to two parent families per
-// person and styles links by relation (colour) and confidence (width)
-const linkStyleSetting = key => ({
+// Collins: whether a tree chart styles links by relation (colour) and
+// confidence (width), showing up to two parent families per ancestor and the
+// children of all families (birth, adopted, step, foster) of each
+// descendant. On by default in all tree charts.
+const linkStyleSetting = (key, onLabel = 'On (up to four parents)') => ({
   name: 'linkStyle',
   key,
   label: 'Parent links: relation colour and confidence width',
   type: 'select',
   options: [
-    {value: 'on', label: 'On (up to four parents)'},
+    {value: 'on', label: onLabel},
     {value: 'off', label: 'Off (standard tree)'},
   ],
   default: 'on',
 })
+
+// Collins: the people of a tree chart with the link style also include
+// their other parent families, such as adoptive or birth parents
+const linkStyleExtend = linkStyle =>
+  linkStyle === 'off' ? treeExtend : `${treeExtend},parent_family_list`
 
 const ancestorsSetting = (key, defaultValue) => ({
   name: 'ancestors',
@@ -242,8 +249,7 @@ export const chartDefinitions = {
       ),
       // Collins: the link style also needs the other parent families, such
       // as adoptive parents
-      extend:
-        linkStyle === 'off' ? treeExtend : `${treeExtend},parent_family_list`,
+      extend: linkStyleExtend(linkStyle),
     }),
     render: ({grampsId, values, data, canEdit, appState, expanded}) => html`
       <grampsjs-tree-chart
@@ -269,13 +275,23 @@ export const chartDefinitions = {
       descendantsSetting('descendantChartDesc', 1),
       orientationSetting('descendantChartOrientation', {descendants: true}),
       nameDisplayFormatSetting('descendantChartNameDisplayFormat'),
+      linkStyleSetting(
+        'descendantChartLinkStyle',
+        'On (birth, adopted, step and foster children)'
+      ),
     ],
     editable: true,
     zoomable: true,
     exportable: true,
-    request: (grampsId, {descendants}, branches) => ({
-      rules: treeRules(grampsId, 2, descendants + 1, branches),
-      extend: treeExtend,
+    request: (grampsId, {descendants, linkStyle}, branches) => ({
+      rules: treeRules(
+        grampsId,
+        2,
+        descendants + 1,
+        branches,
+        linkStyle !== 'off'
+      ),
+      extend: linkStyleExtend(linkStyle),
     }),
     render: ({grampsId, values, data, canEdit, appState, expanded}) => html`
       <grampsjs-tree-chart
@@ -283,12 +299,13 @@ export const chartDefinitions = {
         grampsId=${grampsId}
         nAnc="2"
         nDesc=${values.descendants + 1}
+        ?allParents=${values.linkStyle !== 'off'}
         ?vertical=${values.orientation === 'vertical'}
         nameDisplayFormat=${values.nameDisplayFormat}
         ?canEdit="${canEdit}"
         .data=${data}
         .expanded=${expanded}
-        gapX="60"
+        gapX=${values.linkStyle !== 'off' ? 70 : 60}
         .appState="${appState}"
       >
       </grampsjs-tree-chart>
@@ -301,13 +318,20 @@ export const chartDefinitions = {
       descendantsSetting('hourglassChartDesc', 1),
       orientationSetting('hourglassChartOrientation'),
       nameDisplayFormatSetting('hourglassChartNameDisplayFormat'),
+      linkStyleSetting('hourglassChartLinkStyle'),
     ],
     editable: true,
     zoomable: true,
     exportable: true,
-    request: (grampsId, {ancestors, descendants}, branches) => ({
-      rules: treeRules(grampsId, ancestors + 1, descendants + 1, branches),
-      extend: treeExtend,
+    request: (grampsId, {ancestors, descendants, linkStyle}, branches) => ({
+      rules: treeRules(
+        grampsId,
+        ancestors + 1,
+        descendants + 1,
+        branches,
+        linkStyle !== 'off'
+      ),
+      extend: linkStyleExtend(linkStyle),
     }),
     render: ({grampsId, values, data, canEdit, appState, expanded}) => html`
       <grampsjs-tree-chart
@@ -316,12 +340,13 @@ export const chartDefinitions = {
         grampsId=${grampsId}
         nAnc=${values.ancestors + 1}
         nDesc=${values.descendants + 1}
+        ?allParents=${values.linkStyle !== 'off'}
+        gapX=${values.linkStyle !== 'off' ? 70 : 60}
         ?vertical=${values.orientation === 'vertical'}
         nameDisplayFormat=${values.nameDisplayFormat}
         ?canEdit="${canEdit}"
         .data=${data}
         .expanded=${expanded}
-        gapX="60"
         .appState="${appState}"
       >
       </grampsjs-tree-chart>
@@ -341,6 +366,10 @@ export const chartDefinitions = {
         default: 2,
       },
       nameDisplayFormatSetting('relationshipChartNameDisplayFormat'),
+      linkStyleSetting(
+        'relationshipChartLinkStyle',
+        'On (colour by relationship, width by confidence)'
+      ),
     ],
     editable: true,
     zoomable: true,
@@ -356,6 +385,7 @@ export const chartDefinitions = {
     render: ({grampsId, values, data, canEdit, appState}) => html`
       <grampsjs-relationship-chart
         grampsId=${grampsId}
+        ?allParents=${values.linkStyle !== 'off'}
         nameDisplayFormat=${values.nameDisplayFormat}
         ?canEdit="${canEdit}"
         .data=${data}
